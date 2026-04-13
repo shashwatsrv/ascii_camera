@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ASCII Camera</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0a0a0a;
+    color: #e0e0e0;
+    font-family: 'Courier New', Courier, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 1.5rem 1rem;
+    gap: 1rem;
+  }
+
+  h1 {
+    font-size: 14px;
+    letter-spacing: 0.2em;
+    color: #888;
+    text-transform: uppercase;
+  }
+
+  #controls {
+    display: flex;
+    gap: 1.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .ctrl {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #888;
+  }
+
+  .ctrl label { white-space: nowrap; }
+
+  input[type=range] {
+    width: 100px;
+    accent-color: #6ee7b7;
+  }
+
+  input[type=checkbox] { accent-color: #6ee7b7; }
+
+  select {
+    background: #1a1a1a;
+    color: #ccc;
+    border: 1px solid #333;
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 12px;
+    font-family: inherit;
+  }
+
+  span.val {
+    color: #6ee7b7;
+    min-width: 28px;
+    display: inline-block;
+    text-align: right;
+  }
+
+  #output {
+    font-size: 7px;
+    line-height: 1.15;
+    letter-spacing: 0.08em;
+    white-space: pre;
+    color: #e0e0e0;
+    background: #000;
+    padding: 8px;
+    border-radius: 6px;
+    border: 1px solid #1f1f1f;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  #status {
+    font-size: 12px;
+    color: #f87171;
+  }
+
+  #start-btn {
+    background: transparent;
+    border: 1px solid #6ee7b7;
+    color: #6ee7b7;
+    font-family: inherit;
+    font-size: 13px;
+    letter-spacing: 0.1em;
+    padding: 8px 24px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  #start-btn:hover { background: #6ee7b7; color: #000; }
+
+  video { display: none; }
+  canvas { display: none; }
+
+  #fps { font-size: 11px; color: #444; }
+</style>
+</head>
+<body>
+
+<h1>ASCII Camera</h1>
+
+<video id="video" autoplay playsinline></video>
+<canvas id="canvas"></canvas>
+
+<button id="start-btn">Start Camera</button>
+<div id="status"></div>
+
+<div id="controls" style="display:none">
+  <div class="ctrl">
+    <label>Width</label>
+    <input type="range" id="width-slider" min="40" max="160" value="80" step="4">
+    <span class="val" id="width-val">80</span>
+  </div>
+  <div class="ctrl">
+    <label>Contrast</label>
+    <input type="range" id="contrast-slider" min="0.5" max="3" value="1.3" step="0.05">
+    <span class="val" id="contrast-val">1.3</span>
+  </div>
+  <div class="ctrl">
+    <label>Brightness</label>
+    <input type="range" id="bright-slider" min="-0.3" max="0.3" value="0" step="0.02">
+    <span class="val" id="bright-val">0</span>
+  </div>
+  <div class="ctrl">
+    <label>Charset</label>
+    <select id="charset-select">
+      <option value="detailed">Detailed</option>
+      <option value="blocks">Blocks</option>
+      <option value="simple">Simple</option>
+      <option value="binary">Binary</option>
+    </select>
+  </div>
+  <div class="ctrl">
+    <label>Invert</label>
+    <input type="checkbox" id="invert-check">
+  </div>
+  <div class="ctrl">
+    <label>Color</label>
+    <input type="checkbox" id="color-check">
+  </div>
+</div>
+
+<pre id="output"></pre>
+<div id="fps"></div>
+
+<script>
+const CHARSETS = {
+  detailed: ['@','#','S','%','?','*','+',';',':',',','.',' '],
+  blocks:   ['█','▓','▒','░',' '],
+  simple:   ['@','#','+',':','.',' '],
+  binary:   ['@',' '],
+};
+
+const video    = document.getElementById('video');
+const canvas   = document.getElementById('canvas');
+const ctx      = canvas.getContext('2d', { willReadFrequently: true });
+const output   = document.getElementById('output');
+const status   = document.getElementById('status');
+const startBtn = document.getElementById('start-btn');
+const fpsEl    = document.getElementById('fps');
+const controls = document.getElementById('controls');
+
+const widthSlider    = document.getElementById('width-slider');
+const contrastSlider = document.getElementById('contrast-slider');
+const brightSlider   = document.getElementById('bright-slider');
+const charsetSelect  = document.getElementById('charset-select');
+const invertCheck    = document.getElementById('invert-check');
+const colorCheck     = document.getElementById('color-check');
+
+document.getElementById('width-val').textContent    = widthSlider.value;
+document.getElementById('contrast-val').textContent = contrastSlider.value;
+document.getElementById('bright-val').textContent   = brightSlider.value;
+
+widthSlider.oninput    = e => { document.getElementById('width-val').textContent    = e.target.value; };
+contrastSlider.oninput = e => { document.getElementById('contrast-val').textContent = parseFloat(e.target.value).toFixed(2); };
+brightSlider.oninput   = e => { document.getElementById('bright-val').textContent   = parseFloat(e.target.value).toFixed(2); };
+
+let running = false;
+let lastTime = performance.now();
+let frameCount = 0;
+
+startBtn.addEventListener('click', async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+    video.srcObject = stream;
+    await video.play();
+    startBtn.style.display = 'none';
+    controls.style.display = 'flex';
+    status.textContent = '';
+    running = true;
+    requestAnimationFrame(loop);
+  } catch (e) {
+    status.textContent = 'Camera access denied or unavailable.';
+  }
+});
+
+function toGray(r, g, b) {
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function autoStretch(grayValues) {
+  let minV = Infinity, maxV = -Infinity;
+  for (const v of grayValues) {
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  return { minV, range: Math.max(maxV - minV, 1) };
+}
+
+function loop(now) {
+  if (!running) return;
+
+  frameCount++;
+  if (now - lastTime >= 1000) {
+    fpsEl.textContent = frameCount + ' fps';
+    frameCount = 0;
+    lastTime = now;
+  }
+
+  const targetWidth  = parseInt(widthSlider.value);
+  const aspect       = video.videoHeight / video.videoWidth;
+  const fontAspect   = 0.5; // monospace chars are roughly 2x taller than wide
+  const targetHeight = Math.floor(targetWidth * aspect * fontAspect);
+
+  canvas.width  = targetWidth;
+  canvas.height = targetHeight;
+
+  ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+  const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+  const data    = imgData.data;
+
+  const contrast   = parseFloat(contrastSlider.value);
+  const brightness = parseFloat(brightSlider.value);
+  const invert     = invertCheck.checked;
+  const useColor   = colorCheck.checked;
+  const chars      = CHARSETS[charsetSelect.value];
+  const numChars   = chars.length;
+
+  // collect grayscale values for auto-stretch
+  const grays = new Float32Array(targetWidth * targetHeight);
+  for (let i = 0; i < grays.length; i++) {
+    const p = i * 4;
+    grays[i] = toGray(data[p], data[p+1], data[p+2]) / 255;
+  }
+  const { minV, range } = autoStretch(grays);
+
+  const lines = [];
+  for (let y = 0; y < targetHeight; y++) {
+    let line = '';
+    for (let x = 0; x < targetWidth; x++) {
+      const idx  = y * targetWidth + x;
+      const p    = idx * 4;
+
+      // normalize + auto-stretch + contrast + brightness
+      let v = (grays[idx] - minV) / range;
+      v = (v - 0.5) * contrast + 0.5 + brightness;
+      v = Math.max(0, Math.min(1, v));
+      if (invert) v = 1 - v;
+
+      const charIdx = Math.floor(v * (numChars - 1));
+      const ch = chars[charIdx];
+
+      if (useColor) {
+        const r = data[p], g = data[p+1], b = data[p+2];
+        line += `<span style="color:rgb(${r},${g},${b})">${ch}</span>`;
+      } else {
+        line += ch;
+      }
+    }
+    lines.push(line);
+  }
+
+  if (useColor) {
+    output.innerHTML = lines.join('\n');
+  } else {
+    output.textContent = lines.join('\n');
+  }
+
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
