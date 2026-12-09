@@ -1,14 +1,34 @@
 # ascii_camera.py
-# Fixed: gamma correction, auto-contrast stretching, font aspect ratio compensation
+# Live webcam feed rendered as ASCII art in the terminal.
+# Gamma correction, auto-contrast stretching, font aspect ratio compensation.
+
+import argparse
+import os
+import sys
+from typing import List, Optional
 
 import cv2
 import numpy as np
-from typing import List
 from numpy.typing import NDArray
 
-ASCII_CHARS = ["@", "#", "S", "%", "?", "*", "+", ";", ":", ",", ".", " "]  # darkest → lightest
+if os.name == "nt":
+    import msvcrt
+else:
+    import select
+    import termios
+    import tty
+
+# Ordered darkest pixel → lightest pixel. Most terminals are light text on a
+# dark background, so dark pixels get sparse characters and bright pixels dense
+# ones. Use --invert for light-background terminals.
+ASCII_CHARS = [" ", ".", ",", ":", ";", "+", "*", "?", "%", "S", "#", "@"]
 TARGET_WIDTH = 80
 FONT_ASPECT  = 0.5   # monospace chars are ~2x taller than wide — halve the height
+
+CURSOR_HOME  = "\033[H"
+CLEAR_SCREEN = "\033[2J"
+HIDE_CURSOR  = "\033[?25l"
+SHOW_CURSOR  = "\033[?25h"
 
 
 # --- Utility functions ---
@@ -17,7 +37,7 @@ def resize_frame(frame: NDArray[np.uint8], target_width: int) -> NDArray[np.uint
     height, width = frame.shape[:2]
     aspect_ratio = height / width
     # Compensate for monospace font aspect ratio so output isn't vertically squished
-    target_height = int(target_width * aspect_ratio * FONT_ASPECT)
+    target_height = max(1, int(target_width * aspect_ratio * FONT_ASPECT))
     return cv2.resize(frame, (target_width, target_height), interpolation=cv2.INTER_AREA)
 
 
@@ -55,38 +75,96 @@ def map_to_ascii(normalized_frame: NDArray[np.float32], ascii_chars: List[str]) 
     return ["".join(ascii_chars[i] for i in row) for row in indices]
 
 
+# --- Keyboard input ---
+
+class KeyReader:
+    """Non-blocking single-key reads from the terminal.
+
+    cv2.waitKey only sees keys typed into an OpenCV window, and this program
+    never opens one, so keys are read from the terminal directly. While active,
+    the terminal is in cbreak mode (no Enter needed, Ctrl+C still works).
+    """
+
+    def __init__(self) -> None:
+        self._fd: Optional[int] = None
+        self._old_attrs: Optional[list] = None
+
+    def __enter__(self) -> "KeyReader":
+        if os.name != "nt" and sys.stdin.isatty():
+            self._fd = sys.stdin.fileno()
+            self._old_attrs = termios.tcgetattr(self._fd)
+            tty.setcbreak(self._fd)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._fd is not None and self._old_attrs is not None:
+            termios.tcsetattr(self._fd, termios.TCSADRAIN, self._old_attrs)
+
+    def read_key(self) -> Optional[str]:
+        """Return a pressed key, or None if no key is waiting."""
+        if os.name == "nt":
+            return msvcrt.getwch() if msvcrt.kbhit() else None
+        if self._fd is None:
+            return None
+        ready, _, _ = select.select([self._fd], [], [], 0)
+        if ready:
+            return os.read(self._fd, 1).decode(errors="ignore")
+        return None
+
+
 # --- ASCII camera loop ---
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Live webcam feed as ASCII art in the terminal.")
+    parser.add_argument("--width", type=int, default=TARGET_WIDTH,
+                        help=f"output width in characters (default {TARGET_WIDTH})")
+    parser.add_argument("--camera", type=int, default=0,
+                        help="camera index (default 0)")
+    parser.add_argument("--invert", action="store_true",
+                        help="invert brightness, for terminals with a light background")
+    return parser.parse_args()
+
+
 def main() -> None:
-    cap = cv2.VideoCapture(0)
+    args = parse_args()
+    chars = ASCII_CHARS[::-1] if args.invert else ASCII_CHARS
+
+    cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
         print("Error: could not open camera.")
         return
 
-    print("Press Q to quit.\n")
+    print("Press Q to quit.")
 
     try:
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                print("Failed to grab frame.")
-                break
+        with KeyReader() as keys:
+            sys.stdout.write(HIDE_CURSOR + CLEAR_SCREEN)
+            while True:
+                key = keys.read_key()
+                if key and key.lower() == "q":
+                    break
 
-            frame     = resize_frame(frame, TARGET_WIDTH)
-            gray      = to_grayscale(frame)
-            corrected = apply_gamma(gray)
-            stretched = auto_stretch(corrected)
-            contrasted = apply_contrast(stretched)
-            ascii_rows = map_to_ascii(contrasted, ASCII_CHARS)
+                ret, frame = cap.read()
+                if not ret:
+                    print("Failed to grab frame.")
+                    break
 
-            print("\033[H\033[J", end="")   # clear terminal
-            print("\n".join(ascii_rows))
+                frame      = resize_frame(frame, args.width)
+                gray       = to_grayscale(frame)
+                corrected  = apply_gamma(gray)
+                stretched  = auto_stretch(corrected)
+                contrasted = apply_contrast(stretched)
+                ascii_rows = map_to_ascii(contrasted, chars)
 
-            if cv2.waitKey(1) & 0xFF == ord('q'):
-                break
+                # Redraw in place instead of clearing every frame, to avoid flicker
+                sys.stdout.write(CURSOR_HOME + "\n".join(ascii_rows))
+                sys.stdout.flush()
+    except KeyboardInterrupt:
+        pass
     finally:
         cap.release()
-        cv2.destroyAllWindows()
+        sys.stdout.write(SHOW_CURSOR + "\n")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":
