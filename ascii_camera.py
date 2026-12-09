@@ -75,6 +75,26 @@ def map_to_ascii(normalized_frame: NDArray[np.float32], ascii_chars: List[str]) 
     return ["".join(ascii_chars[i] for i in row) for row in indices]
 
 
+# --- Terminal setup ---
+
+def enable_windows_ansi() -> None:
+    """Turn on escape-code support in the Windows console.
+
+    The classic console (conhost, used by PowerShell 5.1 and cmd) prints
+    escape codes such as cursor-home as literal text unless the program
+    enables virtual terminal processing. Windows Terminal already has it on.
+    """
+    if os.name != "nt":
+        return
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+    mode = ctypes.c_uint32()
+    if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+        ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+        kernel32.SetConsoleMode(handle, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+
+
 # --- Keyboard input ---
 
 class KeyReader:
@@ -134,6 +154,7 @@ def main() -> None:
         print("Error: could not open camera.")
         return
 
+    enable_windows_ansi()
     print("Press Q to quit.")
 
     try:
