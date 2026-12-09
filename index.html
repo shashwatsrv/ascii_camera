@@ -69,7 +69,7 @@
   }
 
   #output {
-    font-size: 7px;
+    font-size: 7px; /* replaced at runtime by fitOutput() to fill the window */
     line-height: 1.15;
     letter-spacing: 0.08em;
     white-space: pre;
@@ -207,6 +207,39 @@ startBtn.addEventListener('click', async () => {
   }
 });
 
+// --- Size the output to fill the window ---
+const LINE_HEIGHT   = 1.15;  // must match #output line-height
+const OUTPUT_CHROME = 18;    // #output padding (8 + 8) + border (1 + 1), in px
+const BODY_PAD_X    = 32;    // body left + right padding
+const BELOW_OUTPUT  = 64;    // room for the gap, fps line and bottom padding
+const MIN_FONT = 4, MAX_FONT = 40;
+
+let charWidthPerPx = null;   // width of one character per 1px of font-size
+function measureCharWidth() {
+  const m = document.createElement('span');
+  m.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;' +
+                    'font-size:100px;letter-spacing:0.08em;';
+  m.textContent = '@'.repeat(100);
+  document.body.appendChild(m);
+  const w = m.getBoundingClientRect().width / 100 / 100;
+  m.remove();
+  return w;
+}
+
+let lastFit = '';
+function fitOutput(cols, rows) {
+  const key = `${cols}x${rows}@${window.innerWidth}x${window.innerHeight}`;
+  if (key === lastFit) return;
+  lastFit = key;
+  if (charWidthPerPx === null) charWidthPerPx = measureCharWidth();
+
+  const top    = output.getBoundingClientRect().top + window.scrollY;
+  const availW = document.documentElement.clientWidth - BODY_PAD_X - OUTPUT_CHROME;
+  const availH = window.innerHeight - top - OUTPUT_CHROME - BELOW_OUTPUT;
+  const size   = Math.min(availW / (cols * charWidthPerPx), availH / (rows * LINE_HEIGHT));
+  output.style.fontSize = Math.max(MIN_FONT, Math.min(MAX_FONT, size)).toFixed(2) + 'px';
+}
+
 function toGray(r, g, b) {
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
@@ -237,6 +270,7 @@ function loop(now) {
 
   canvas.width  = targetWidth;
   canvas.height = targetHeight;
+  fitOutput(targetWidth, targetHeight);
 
   ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
   const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
