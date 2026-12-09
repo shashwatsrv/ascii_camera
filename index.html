@@ -155,11 +155,13 @@
 <div id="fps"></div>
 
 <script>
+// Ordered darkest pixel → lightest pixel. The page is light text on a black
+// background, so dark pixels get sparse characters and bright pixels dense ones.
 const CHARSETS = {
-  detailed: ['@','#','S','%','?','*','+',';',':',',','.',' '],
-  blocks:   ['█','▓','▒','░',' '],
-  simple:   ['@','#','+',':','.',' '],
-  binary:   ['@',' '],
+  detailed: [' ','.',',',':',';','+','*','?','%','S','#','@'],
+  blocks:   [' ','░','▒','▓','█'],
+  simple:   [' ','.',':','+','#','@'],
+  binary:   [' ','@'],
 };
 
 const video    = document.getElementById('video');
